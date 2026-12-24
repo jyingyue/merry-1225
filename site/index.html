@@ -5,6 +5,7 @@
 <meta data-page-node-id="yIBQisSYjWSpOdNmmCd62A" content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport">
 <title data-page-node-id="cllORZRX1gHpxr98hK0CHo" data-pnid-children="h51YQpIqF1CUUONM1VU2H4">圣诞快乐 · 致叻叻</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2l3.7 9.1 9.3 1-7 6.5 1.9 9.4L16 23.2 8.1 28l1.9-9.4-7-6.5 9.3-1z' fill='%23f2d18c'/%3E%3C/svg%3E">
+<link rel="preload" as="audio" type="audio/mpeg" href="./assets/audio/bgm-intro.mp3">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
 <link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin>
@@ -265,6 +266,7 @@
 </style>
 </head>
 <body data-page-node-id="orn3fYYScfSzmuqi2q3ZMd" class="intro-active">
+<audio id="bgmIntro" data-page-node-id="sPltozAvRDpN4rcMtOspyQ0" preload="auto" playsinline src="./assets/audio/bgm-intro.mp3"></audio>
 <div id="gate" role="dialog" aria-modal="true" aria-label="输入暗号">
   <div class="gate-panel">
     <div class="gate-kicker">MERRY CHRISTMAS</div>
@@ -390,7 +392,7 @@
   <div data-page-node-id="zsoFgZkxQmLonpzynUcrEq" class="lb-tip"><!--pnid:2dT27wqUrvxpOzGDyekRzb-->点击空白处或按 Esc 关闭</div>
 </div>
 
-<audio data-page-node-id="sPltozAvRDpN4rcMtOspyQ" id="bgm" loop preload="auto" src="https://cdn.jsdelivr.net/gh/jyingyue/merry-1225@ba171e4963f55d2cc42ea39376a08fb6d4c48a5f/site/assets/audio/bgm.mp3"></audio>
+<audio data-page-node-id="sPltozAvRDpN4rcMtOspyQ" id="bgm" loop preload="none"></audio>
 <audio data-page-node-id="sPltozAvRDpN4rcMtOspyQ2" id="bgm2" preload="none"></audio>
 
 <script data-page-node-id="cpBCcgYwFuhRmE0zyDbo9B" data-pnid-children="METKrTyb1V5FVZ8LZL7zAI" type="importmap">
@@ -3669,16 +3671,25 @@ setTimeout(()=>{if(STAGE.intro==='envDrop'){STAGE.intro='envReady';setIntroHint(
    3) 彻底删除原来的"正弦波兜底音"——它就是用户听到的嗡嗡声。 */
 const BGM_CDN='https://cdn.jsdelivr.net/gh/jyingyue/merry-1225@ba171e4963f55d2cc42ea39376a08fb6d4c48a5f/site/assets/audio/bgm.mp3';
 const BGM_SOURCES=[BGM_CDN,'./assets/audio/bgm.mp3'];
-const BGM_DUR=207.7,BGM_VOL=0.34,BGM_FADE_IN=1100,BGM_FADE_OUT=420,BGM_XFADE=1.8,BGM_END_FADE=1900;
+const BGM_DUR=207.7,BGM_VOL=0.34,BGM_FADE_IN=520,BGM_FADE_OUT=420,BGM_XFADE=1.8,BGM_END_FADE=1900;
+const BGM_LEAD=0.10;              // 起播瞬间就给一点音量，别让人"等了半天才听见"
+const BGM_MERGE=0.45;             // 开场片断 -> 整曲的交叉时长
 const BGM={
   els:[],active:0,started:false,playing:false,gestureArmed:false,muted:false,off:false,
-  fadeTimer:0,xfadeTimer:0,wrapping:false,ending:false,retryTimer:0,lastError:'',sourceIndex:0,
+  fadeTimer:0,xfadeTimer:0,introTimer:0,wrapping:false,ending:false,retryTimer:0,
+  lastError:'',sourceIndex:0,
+  intro:null,inIntro:false,introErr:false,fullWarmed:false,warmT:0,switching:false,tapT:0,
+  timing:{},
   init(){
-    const el=$('bgm'),el2=$('bgm2');
+    const el=$('bgm'),el2=$('bgm2'),intro=$('bgmIntro');
     this.els=el2?[el,el2]:[el];
+    this.intro=intro||null;
     const dual=this.els.length>1;
-    this.els.forEach(e=>{e.loop=!dual;e.volume=0;});
-    if(el2){el2.preload='none';}
+    this.els.forEach(e=>{e.loop=!dual;e.volume=0;e.preload='none';});
+    if(this.intro){
+      this.intro.loop=true;this.intro.volume=0;
+      this.intro.addEventListener('error',()=>{this.introErr=true;},{once:true});
+    }
     const p=new URLSearchParams(location.search);
     if(p.get('music')==='0'){this.off=true;try{localStorage.setItem('xmasBgmOff','1');}catch(err){}}
     else if(p.get('music')==='1'){try{localStorage.removeItem('xmasBgmOff');}catch(err){}}
@@ -3687,20 +3698,29 @@ const BGM={
     this.syncBtn();
     $('bgmBtn').addEventListener('click',()=>this.toggle());
     document.addEventListener('visibilitychange',()=>this.onVisibility());
+    // 页面加载时只等一个手势；一有触摸就先放小片断，同时后台拉整曲
     if(!this.off){
-      this.primeTrack(el,0);
       this.armGesture();
+      // 首帧画完之后再开始拉整曲：既不抢开场渲染的带宽，又能在用户点开前先跑一大截
+      setTimeout(()=>{if(!this.playing)this.warmFull();},1600);
     }
   },
-  current(){return this.els[this.active]||this.els[0];},
+  current(){return this.inIntro&&this.intro?this.intro:(this.els[this.active]||this.els[0]);},
   other(){return this.els.length>1?this.els[1-this.active]:this.current();},
   syncBtn(){$('bgmBtn').classList.toggle('muted',this.muted);},
-  /* 页面加载时就开始缓冲；触摸时不再 load()，避免每次点击都把刚下载的音频打断重来。 */
+  /* 整曲 2.4MB 只在第一次触摸后才挂下载，避免和建模/照片抢带宽；开场片断只有 72KB */
+  warmFull(){
+    if(this.fullWarmed||this.off||this.ending)return;
+    this.fullWarmed=true;this.warmT=performance.now();
+    this.primeTrack(this.els[0],this.sourceIndex);
+  },
   primeTrack(el,i){
     if(!el||i>=BGM_SOURCES.length)return false;
-    const url=new URL(BGM_SOURCES[i],location.href).href;
-    if(el.src!==url){
-      try{el.preload='auto';el.src=BGM_SOURCES[i];el.load();}catch(err){}
+    const raw=BGM_SOURCES[i],url=new URL(raw,location.href).href;
+    const cur=el.getAttribute('src');
+    const same=cur&&new URL(cur,location.href).href===url;
+    if(!same){
+      try{el.preload='auto';el.setAttribute('src',raw);el.load();}catch(err){}
     }else if(el.preload!=='auto'){
       try{el.preload='auto';}catch(err){}
     }
@@ -3710,8 +3730,35 @@ const BGM={
   markPlaying(){
     if(this.playing)return;
     this.playing=true;this.started=true;this.lastError='';
-    this.fadeTo(this.muted?0:BGM_VOL,BGM_FADE_IN);
-    this.watch();
+    if(this.tapT)this.timing.firstSound=Math.round(performance.now()-this.tapT);
+    const target=this.muted?0:BGM_VOL;
+    this.setVolume(Math.min(BGM_LEAD,target));
+    this.fadeTo(target,BGM_FADE_IN);
+    if(this.inIntro)this.watchIntro();else this.watch();
+  },
+  start(){
+    if(this.started||this.off||this.ending)return;
+    this.started=true;this.tapT=performance.now();
+    this.warmFull();
+    if(this.intro&&!this.introErr)this.startIntro();
+    else this.trySource(this.sourceIndex);
+  },
+  startIntro(){
+    const el=this.intro;
+    this.inIntro=true;
+    try{if(el.currentTime>0.3)el.currentTime=0;}catch(err){}
+    el.volume=0;
+    let pr=null;
+    try{pr=el.play();}catch(err){this.introFail(err);return;}
+    if(pr&&pr.then)pr.then(()=>this.markPlaying()).catch(err=>this.introFail(err));
+    else el.addEventListener('playing',()=>this.markPlaying(),{once:true});
+  },
+  introFail(err){
+    this.inIntro=false;
+    const name=(err&&err.name)||'';
+    if(name==='NotAllowedError'){this.started=false;this.armGesture();return;}
+    console.warn('[bgm] intro failed ->',name,err&&err.message);
+    this.introErr=true;this.started=false;this.start();
   },
   playOnce(el){
     let retry=null;
@@ -3731,17 +3778,13 @@ const BGM={
     if(el.readyState>=3)setTimeout(again,60);
     else el.addEventListener('canplay',again,{once:true});
   },
-  start(){
-    if(this.started||this.off||this.ending)return;
-    this.started=true;
-    this.trySource(this.sourceIndex);
-  },
   trySource(i){
     if(i>=BGM_SOURCES.length){
       this.lastError='NoPlayableSource';this.started=false;
       console.warn('[bgm] 没有可播放的音源');this.armGesture();return;
     }
-    const el=this.current();
+    if(!this.fullWarmed)this.warmFull();
+    const el=this.els[this.active]||this.els[0];
     if(!el||!this.primeTrack(el,i))return;
     this.sourceIndex=i;
     if(i<BGM_SOURCES.length-1){
@@ -3757,11 +3800,64 @@ const BGM={
     const go=()=>{
       ['pointerdown','keydown','touchstart','click'].forEach(t=>window.removeEventListener(t,go,true));
       this.gestureArmed=false;
-      if(!this.playing&&!this.muted&&!this.off&&!this.ending){
-        this.started=false;this.start();
-      }
+      if(!this.playing&&!this.muted&&!this.off&&!this.ending){this.started=false;this.start();}
     };
     ['pointerdown','keydown','touchstart','click'].forEach(t=>window.addEventListener(t,go,true));
+  },
+  watchIntro(){
+    clearInterval(this.introTimer);
+    this.introTimer=setInterval(()=>this.tickIntro(),120);
+  },
+  tickIntro(){
+    if(!this.inIntro||this.ending)return;
+    const from=this.intro,to=this.els[0];
+    if(!from||!to||this.switching)return;
+    // jsDelivr 在个别网络会握手卡住：6 秒还没拿到数据就换回 GitHub Pages 同源
+    if(this.sourceIndex===0&&to.readyState===0&&this.warmT&&performance.now()-this.warmT>6000){
+      this.sourceIndex=1;this.primeTrack(to,1);
+    }
+    const idur=(isFinite(from.duration)&&from.duration>0)?from.duration:12;
+    // 只在片段中段切换，避开结尾回绕，保证两边位置对得上
+    if(to.readyState>=3&&from.currentTime>=0.9&&from.currentTime<=idur-1.0)this.switchToFull();
+  },
+  switchToFull(){
+    const from=this.intro,to=this.els[0];
+    if(!from||!to||to.readyState<2||this.switching)return;
+    this.switching=true;
+    const idur=(isFinite(from.duration)&&from.duration>0)?from.duration:12;
+    let pos=from.currentTime||0;
+    if(pos>=idur-0.05)pos=0;
+    to.volume=0;
+    try{to.currentTime=pos;}catch(err){}
+    let pr=null;
+    try{pr=to.play();}catch(err){}
+    let done=false;
+    const merge=()=>{
+      if(done)return;done=true;
+      const off=Math.abs(to.currentTime-from.currentTime);
+      this.timing.align=+(off*1000).toFixed(0);
+      clearInterval(this.fadeTimer);
+      const st=performance.now(),fromV=from.volume,target=this.muted?0:BGM_VOL;
+      this.fadeTimer=setInterval(()=>{
+        const k=clamp((performance.now()-st)/(BGM_MERGE*1000),0,1),e=k;
+        to.volume=target*e;from.volume=fromV*(1-e);
+        if(k>=1){
+          clearInterval(this.fadeTimer);
+          try{from.pause();from.currentTime=0;}catch(err){}
+          this.inIntro=false;this.switching=false;this.playing=true;
+          if(this.tapT)this.timing.fullAt=Math.round(performance.now()-this.tapT);
+          this.watch();
+        }
+      },32);
+    };
+    const go=()=>{if(pr&&pr.then)pr.then(merge).catch(()=>{this.switching=false;});else merge();};
+    // 等 seek 真正落地再交叠，避免整曲还停在旧位置就开始淡化
+    if(Math.abs(to.currentTime-pos)>0.06){
+      let fired=false;
+      const once=()=>{if(fired)return;fired=true;go();};
+      to.addEventListener('seeked',once,{once:true});
+      setTimeout(once,400);
+    }else go();
   },
   watch(){
     clearInterval(this.xfadeTimer);
@@ -3815,12 +3911,15 @@ const BGM={
   endFade(){
     if(this.ending)return;
     this.ending=true;
-    clearInterval(this.xfadeTimer);clearTimeout(this.retryTimer);
+    clearInterval(this.xfadeTimer);clearInterval(this.introTimer);clearTimeout(this.retryTimer);
     if(!this.started||this.off){this.stopAll();return;}
     this.fadeTo(0,BGM_END_FADE);
     setTimeout(()=>this.stopAll(),BGM_END_FADE+120);
   },
-  stopAll(){this.els.forEach(e=>{try{e.pause();}catch(err){}});},
+  stopAll(){
+    this.els.forEach(e=>{try{e.pause();}catch(err){}});
+    if(this.intro){try{this.intro.pause();}catch(err){}}
+  },
   toggle(){
     if(!this.started){this.started=false;this.start();}
     this.muted=!this.muted;
@@ -3839,6 +3938,7 @@ const BGM={
     }
   }
 };
+
 /* ========== 主循环 ========== */
 function animate(){
   requestAnimationFrame(animate);
