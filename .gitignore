@@ -1,0 +1,10 @@
+*.zip
+_shot_tmp/
+site/_local/
+node_modules/
+圣诞贺卡_金箔夜_改版执行包_*/
+圣诞贺卡项目交接包_*/
+
+photos-original/
+tools/bin/
+.gh-config/
