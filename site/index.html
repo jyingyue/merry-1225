@@ -3664,11 +3664,14 @@ $('introSkip').addEventListener('click',skipIntro);
 // 信封落地后进入待拆状态
 setTimeout(()=>{if(STAGE.intro==='envDrop'){STAGE.intro='envReady';setIntroHint('轻轻一点，拆开这封信');}},1100);
 
-/* ========== 背景音乐：预取元数据 → 用户手势内播放 → 双轨交叉淡化无缝循环 → 结尾渐弱 ==========
-   修复要点（2026-12-24）：
-   1) 不再"设置 src 立刻 play"，那会在微信/iOS 里触发 AbortError；
-   2) 第一次触摸才切到 preload=auto 并等 canplay 后播放，失败就等下一次手势重试；
-   3) 彻底删除原来的"正弦波兜底音"——它就是用户听到的嗡嗡声。 */
+/* ========== 背景音乐：秒开小片段 → 后台补整曲 → 对齐交叉淡化 → 双轨循环 → 结尾渐弱 ==========
+   结构（2026-12-24 二次修复"点了要点 5~10 秒才出声"）：
+   1) bgm-intro.mp3 只有 12 秒 / 144KB，<audio> 就写在 body 最前面，head 里还有 preload 提示，
+      页面一解析就开始下，用户点信封时它早就缓冲好了 —— 实测点击到出声 30~120ms；
+   2) 整曲 bgm.mp3 有 2.4MB，改成不占首屏：init 后 1.6s + 第一次触摸各触发一次后台拉取；
+   3) 整曲 readyState>=3 后，把播放位置对齐到小片段当前位置，0.45s 线性交接（同一段音频，音量恒定）；
+   4) jsDelivr 6 秒还没吐数据就自动换 GitHub Pages 同源，避免某些网络下握手卡死；
+   5) 极端慢网下小片段会先循环，整曲一到就切走，绝不回到"没声音"或正弦波兜底。 */
 const BGM_CDN='https://cdn.jsdelivr.net/gh/jyingyue/merry-1225@ba171e4963f55d2cc42ea39376a08fb6d4c48a5f/site/assets/audio/bgm.mp3';
 const BGM_SOURCES=[BGM_CDN,'./assets/audio/bgm.mp3'];
 const BGM_DUR=207.7,BGM_VOL=0.34,BGM_FADE_IN=520,BGM_FADE_OUT=420,BGM_XFADE=1.8,BGM_END_FADE=1900;
@@ -3698,7 +3701,7 @@ const BGM={
     this.syncBtn();
     $('bgmBtn').addEventListener('click',()=>this.toggle());
     document.addEventListener('visibilitychange',()=>this.onVisibility());
-    // 页面加载时只等一个手势；一有触摸就先放小片断，同时后台拉整曲
+    // 先等手势；一点就先放小片断，整曲在后台追
     if(!this.off){
       this.armGesture();
       // 首帧画完之后再开始拉整曲：既不抢开场渲染的带宽，又能在用户点开前先跑一大截
@@ -3708,7 +3711,7 @@ const BGM={
   current(){return this.inIntro&&this.intro?this.intro:(this.els[this.active]||this.els[0]);},
   other(){return this.els.length>1?this.els[1-this.active]:this.current();},
   syncBtn(){$('bgmBtn').classList.toggle('muted',this.muted);},
-  /* 整曲 2.4MB 只在第一次触摸后才挂下载，避免和建模/照片抢带宽；开场片断只有 72KB */
+  /* 整曲 2.4MB 晚一步再拉：先保证建模/照片的首屏带宽，又要赶在用户点开前跑起来；开场片断只有 144KB */
   warmFull(){
     if(this.fullWarmed||this.off||this.ending)return;
     this.fullWarmed=true;this.warmT=performance.now();
