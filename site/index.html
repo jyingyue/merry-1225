@@ -575,6 +575,8 @@ function snowHeightAt(x,z){
   h+=0.30*Math.exp(-(r*r)/2.6);
   h+=0.34*Math.exp(-(((x-7.5)*(x-7.5))+((z-14.5)*(z-14.5)))/95.0);
   h+=0.28*Math.exp(-(((x+8.5)*(x+8.5))+((z-16.0)*(z-16.0)))/110.0);
+  /* C2 灯下的小雪堆 */
+  h+=0.26*Math.exp(-(((x+1.9)*(x+1.9))+((z-8.8)*(z-8.8)))/6.0);
   return h;
 }
 const SNOW_LINE_STEP=0.20,SNOW_LINE_N=84;             // 0 → 16.6，每 0.2 一格
@@ -1234,8 +1236,8 @@ const Fireworks=(()=>{
     x:0,y:0,z:0,tx:0,ty:0,tz:0,color:0xffffff,riseT:0,style:0,grav:2.8,seed:Math.random()*6.28};
   function randPos(f){
     const side=Math.random()<0.5?-1:1;
-    f.x=side*rand(7,16);f.z=rand(-26,-14);
-    f.tx=f.x+rand(-1.2,1.2);f.ty=rand(3.5,8.5);f.tz=f.z;
+    f.x=side*rand(8,17);f.z=rand(-34,-22);
+    f.tx=f.x+rand(-1.2,1.2);f.ty=rand(5.0,9.5);f.tz=f.z;
     f.style=(Math.random()*3)|0;
     f.color=f.style===2?GOLD[(Math.random()*GOLD.length)|0]:PALETTE[(Math.random()*PALETTE.length)|0];
     f.grav=f.style===2?4.2:2.6;f.seed=Math.random()*6.28;
@@ -1329,7 +1331,7 @@ const Fireworks=(()=>{
       }
       if(f.phase==='rising'){
         f.riseT+=dt;const p=f.riseT/0.52;
-        if(p>=1){explode(f,base);f.phase='exploded';f.timer=3.0;continue;}
+        if(p>=1){explode(f,base);f.phase='exploded';f.timer=5.6;continue;}
         const TRAIL=6;
         for(let k=0;k<PER;k++)aAlpha[base+k]=0;
         for(let k=0;k<TRAIL;k++){
@@ -2514,7 +2516,7 @@ uniform float uTime,uAlpha,uTree;
 uniform vec3 uTint;
 const vec3 LP=vec3(0.0,`+LIGHT_Y+`,0.0);
 const vec3 WARM=vec3(1.000,0.962,0.886);
-const vec3 COOL=vec3(0.215,0.275,0.395);
+const vec3 COOL=vec3(0.322,0.318,0.340);
 float h21(vec2 p){p=fract(p*vec2(127.1,311.7));p+=dot(p,p+34.23);return fract(p.x*p.y*17.13);}
 void main(){
   vec3 N=normalize(vNrm);
@@ -2549,10 +2551,12 @@ void main(){
   float drag=1.0-smoothstep(0.00,1.0,length(vec2(shA,shB)));   // 变量名不能叫 cast：GLSL 保留字
   float dk=clamp(0.26*canopy+0.05*drag,0.0,0.34)*uTree;
 
-  float warm=(0.05+0.26*ring)*uTree;
+  float warm=(0.06+0.32*ring)*uTree;
   col+=WARM*warm*uTree*(0.62+0.48*ndl);
   col+=uTint*warm*uTree*0.16;
   col+=WARM*(1.0-smoothstep(0.0,2.4,r))*0.055*uTree;   /* 枝间漏光 */
+  /* C2 近景暖环境光：让整片雪地不偏灰紫 */
+  col+=vec3(0.115,0.088,0.062)*(1.0-smoothstep(2.0,15.0,r))*uTree;
   col+=WARM*contact*0.070;
   col+=vec3(0.72,0.84,1.0)*contact*0.045;
 
@@ -2591,7 +2595,7 @@ void main(){
 
   float dc=length(P.xz-cameraPosition.xz);
   float haze=smoothstep(13.0,38.0,dc);
-  col=mix(col,vec3(0.019,0.041,0.082),haze);
+  col=mix(col,vec3(0.030,0.044,0.070),haze);
   float a=(1.0-smoothstep(26.0,41.0,r))*uAlpha;
   if(a<0.004)discard;
   gl_FragColor=vec4(col,a);
@@ -2725,6 +2729,305 @@ void main(){
     uni.uTime.value+=dt;suni.uTime.value=uni.uTime.value;buni.uTime.value=uni.uTime.value;
   }
   return {show,hide,drive,palette,update,groundY:(x,z)=>BASE_Y+snowHeightAt(x,z)+snowBankAt(x,z),get amount(){return cur;}};
+})();
+/* ========== C2 夜空：星野 · 极光 · 流星 ========== */
+const SKYNIGHT=(()=>{
+  const grp=new THREE.Group();scene.add(grp);
+  let alpha=0;
+
+  /* ---- 星野：球壳撒点，越靠天顶越密 ---- */
+  const N=820;
+  const spos=new Float32Array(N*3),sph=new Float32Array(N),ssz=new Float32Array(N),shue=new Float32Array(N);
+  for(let i=0;i<N;i++){
+    const a=Math.random()*Math.PI*2,up=Math.pow(Math.random(),0.62);
+    const r=62+Math.random()*38,th=Math.acos(1-up*0.92);
+    spos[i*3]=Math.sin(th)*Math.cos(a)*r;
+    spos[i*3+1]=Math.cos(th)*r*0.88+11;
+    spos[i*3+2]=Math.sin(th)*Math.sin(a)*r;
+    sph[i]=Math.random()*Math.PI*2;
+    ssz[i]=0.50+Math.pow(Math.random(),3.4)*2.30;
+    shue[i]=Math.random();
+  }
+  const sgeo=new THREE.BufferGeometry();
+  sgeo.setAttribute('position',new THREE.BufferAttribute(spos,3));
+  sgeo.setAttribute('aPhase',new THREE.BufferAttribute(sph,1));
+  sgeo.setAttribute('aSize',new THREE.BufferAttribute(ssz,1));
+  sgeo.setAttribute('aHue',new THREE.BufferAttribute(shue,1));
+  const suni={uTime:{value:0},uAlpha:{value:0},uDpr:{value:Math.min(devicePixelRatio||1,2)}};
+  const svs=`
+precision mediump float;
+attribute float aPhase,aSize,aHue;
+uniform float uTime,uAlpha,uDpr;
+varying float vA,vHue;
+void main(){
+  vec4 mv=modelViewMatrix*vec4(position,1.0);
+  float tw=0.44+0.56*pow(0.5+0.5*sin(uTime*(0.30+aHue*0.85)+aPhase*4.0),2.0);
+  vA=tw*uAlpha*(0.40+0.60*aSize/2.80);vHue=aHue;
+  gl_PointSize=max(1.0,aSize*uDpr*(190.0/max(-mv.z,40.0)));
+  gl_Position=projectionMatrix*mv;
+}`;
+  const sfs=`
+precision mediump float;
+varying float vA,vHue;
+void main(){
+  vec2 uv=gl_PointCoord-0.5;float d=length(uv);
+  if(d>0.5)discard;
+  float g=pow(smoothstep(0.5,0.0,d),1.7);
+  vec3 c=mix(vec3(0.78,0.86,1.00),vec3(1.00,0.93,0.82),vHue);
+  gl_FragColor=vec4(c,g*vA*0.92);
+}`;
+  const stars=new THREE.Points(sgeo,new THREE.ShaderMaterial({uniforms:suni,vertexShader:svs,fragmentShader:sfs,
+    transparent:true,depthWrite:false,depthTest:false,blending:THREE.AdditiveBlending}));
+  stars.frustumCulled=false;stars.renderOrder=-6;grp.add(stars);
+
+  /* ---- 天穹：球体着色（夜空渐变 + 极光帘幕）。不依赖画幅，永远没有平面边缘 ---- */
+  const dgeo=new THREE.SphereGeometry(150,64,40);
+  const auni={uTime:{value:0},uAlpha:{value:0}};
+  const avs=`
+precision mediump float;
+varying vec3 vDir;
+void main(){
+  vDir=normalize(position);
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+}`;
+  const afs=`
+precision mediump float;
+varying vec3 vDir;
+uniform float uTime,uAlpha;
+void main(){
+  vec3 d=normalize(vDir);
+  float el=clamp(d.y,0.0,1.0);              /* 0=地平线 1=天顶 */
+  float az=atan(d.z,d.x);                   /* -pi..pi；-pi/2 = 树后方 */
+  /* 夜空底色：天顶偏深靛，地平线略暖，做出"远处有光"的空气感 */
+  vec3 cTop=vec3(0.010,0.018,0.040);
+  vec3 cHor=vec3(0.032,0.044,0.072);
+  vec3 col=mix(cHor,cTop,pow(el,0.62));
+  /* 极光：一条在树后微微起伏的帘幕 */
+  float wave=0.062+0.024*sin(az*2.7+uTime*0.05)+0.013*sin(az*6.1-uTime*0.031)+0.009*sin(az*61.0+uTime*0.3);
+  float dd=el-wave;
+  float band=exp(-pow(max(dd,0.0)/0.155,2.0))*smoothstep(-0.020,0.010,dd);
+  /* 纵向射线：帘幕的竖向纤维 */
+  float rays=0.34+0.66*pow(0.5+0.5*sin(az*128.0+sin(az*5.5+uTime*0.37)*2.4+uTime*0.30),2.1);
+  rays*=0.52+0.48*pow(0.5+0.5*sin(az*7.0+uTime*0.19),2.0);
+  /* 只在树后方那条扇面出现，两侧自然消失 */
+  float azm=exp(-pow((az+1.5708)/1.20,2.0));
+  float breath=0.72+0.28*sin(uTime*0.19+az*1.4);
+  vec3 ac=mix(vec3(0.26,0.68,0.60),vec3(0.52,0.38,0.88),clamp(dd/0.07,0.0,1.0));
+  col+=ac*(band*(0.30+0.70*rays)*azm*breath*0.46);
+  /* 地平线附近一层极淡的暖雾，把雪线和天接上 */
+  col+=vec3(0.024,0.022,0.021)*exp(-el*6.0);
+  gl_FragColor=vec4(col,1.0);
+}`;
+  const dome=new THREE.Mesh(dgeo,new THREE.ShaderMaterial({uniforms:auni,vertexShader:avs,fragmentShader:afs,
+    depthWrite:false,depthTest:false,side:THREE.BackSide,fog:false}));
+  dome.frustumCulled=false;dome.renderOrder=-10;grp.add(dome);
+  /* ---- 流星 ---- */
+  const meteors=[];
+  for(let i=0;i<5;i++){
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(6),3));
+    const m=new THREE.Line(g,new THREE.LineBasicMaterial({color:0xf2f7ff,transparent:true,opacity:0,
+      blending:THREE.AdditiveBlending,depthWrite:false,depthTest:false}));
+    m.frustumCulled=false;m.renderOrder=-4;grp.add(m);
+    meteors.push({m,g,on:false,t:0,dur:1,from:new THREE.Vector3(),dir:new THREE.Vector3(),len:6});
+  }
+  let nextMeteor=2.2;
+  function spawn(o){
+    o.on=true;o.t=0;o.dur=0.85+Math.random()*0.75;
+    o.from.set(rand(-24,24),rand(16,28),rand(-42,-22));
+    const ang=rand(Math.PI*0.60,Math.PI*0.86);
+    o.dir.set(Math.cos(ang)*0.95,-Math.abs(Math.sin(ang)),rand(-0.10,0.10)).normalize();
+    o.len=rand(5,10);o.m.material.opacity=0;
+  }
+  function update(dt,t){
+    alpha=Math.min(1,alpha+dt*0.45);
+    suni.uTime.value=t;suni.uAlpha.value=alpha;
+    auni.uTime.value=t;auni.uAlpha.value=alpha;
+    nextMeteor-=dt;
+    if(nextMeteor<=0){
+      const free=meteors.find(o=>!o.on);
+      if(free)spawn(free);
+      nextMeteor=rand(6,14);
+    }
+    for(const o of meteors){
+      if(!o.on)continue;
+      o.t+=dt;
+      const p=Math.min(1,o.t/o.dur);
+      const travel=o.len*1.9;
+      const hx=o.from.x+o.dir.x*travel*p,hy=o.from.y+o.dir.y*travel*p,hz=o.from.z+o.dir.z*travel*p;
+      const tl=o.len*(0.32+0.68*p);
+      const arr=o.g.attributes.position.array;
+      arr[0]=hx-o.dir.x*tl;arr[1]=hy-o.dir.y*tl;arr[2]=hz-o.dir.z*tl;
+      arr[3]=hx;arr[4]=hy;arr[5]=hz;
+      o.g.attributes.position.needsUpdate=true;
+      o.m.material.opacity=Math.sin(Math.PI*p)*0.95;
+      if(p>=1){o.on=false;o.m.material.opacity=0;}
+    }
+  }
+  return {update};
+})();
+
+/* ========== C2 近景：松树剪影 + 雪堆上一盏小灯 ========== */
+const PROPS=(()=>{
+  const grp=new THREE.Group();scene.add(grp);
+  const fade=[];
+
+  /* ---- 松树：canvas 画形（枝尖是锯齿而不是光滑三角），再贴到立面上 ---- */
+  function pineTexture(near){
+    const W=512,H=1024;
+    const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+    const g=cv.getContext('2d');
+    const cx=W*0.5;
+    const grd=g.createLinearGradient(0,H*0.02,0,H);
+    grd.addColorStop(0.00,near?'#142338':'#0d1825');
+    grd.addColorStop(0.45,near?'#060e19':'#08111c');
+    grd.addColorStop(1.00,near?'#02060a':'#04090f');
+    g.fillStyle=grd;
+    /* 树干 */
+    g.beginPath();
+    g.moveTo(cx-W*0.030,H*0.995);g.lineTo(cx-W*0.017,H*0.62);
+    g.lineTo(cx+W*0.017,H*0.62);g.lineTo(cx+W*0.030,H*0.995);
+    g.closePath();g.fill();
+    /* 枝层：自下而上，每层底缘是下垂的锯齿 */
+    const tiers=9,jit=[1.00,0.94,1.03,0.96,1.02,0.97,1.01,0.95,0.99];
+    for(let i=0;i<tiers;i++){
+      const tt=i/(tiers-1);
+      const yB=H*(0.945-i*0.088);
+      const halfW=W*(0.470*(1-tt*0.850))*jit[i];
+      const apexY=yB-H*0.215;
+      g.beginPath();g.moveTo(cx,apexY);g.lineTo(cx-halfW,yB);
+      const K=13;
+      for(let k=1;k<=K;k++){
+        const u=k/K;
+        const px=cx-halfW+2*halfW*u;
+        const droop=Math.abs(u-0.5)*2*H*0.005;
+        const zig=(k%2?1:0)*H*0.0155*(0.55+0.45*jit[(k*3+i)%jit.length]);
+        g.lineTo(px,yB+droop-zig);
+      }
+      g.closePath();g.fill();
+      /* 枝上薄雪：沿底缘一条极淡的亮线 + 枝尖几点 */
+      g.strokeStyle=near?'rgba(176,204,232,0.17)':'rgba(158,186,216,0.13)';
+      g.lineWidth=2.6;g.beginPath();
+      for(let k=0;k<=K;k++){
+        const u=k/K;
+        const px=cx-halfW+2*halfW*u;
+        const droop=Math.abs(u-0.5)*2*H*0.005;
+        const zig=(k%2?1:0)*H*0.0155*(0.55+0.45*jit[(k*3+i)%jit.length]);
+        if(k===0)g.moveTo(px,yB+droop-zig);else g.lineTo(px,yB+droop-zig);
+      }
+      g.stroke();
+    }
+    /* 树尖一点积雪 */
+    g.fillStyle=near?'rgba(190,214,240,0.20)':'rgba(170,196,224,0.16)';
+    g.beginPath();g.ellipse(cx,H*0.085,W*0.020,H*0.016,0,0,Math.PI*2);g.fill();
+    const t=new THREE.CanvasTexture(cv);
+    t.colorSpace=THREE.SRGBColorSpace;
+    t.minFilter=THREE.LinearFilter;t.generateMipmaps=true;
+    return t;
+  }
+  const farTex=pineTexture(false),nearTex=pineTexture(true);
+  function pine(x,z,h,tex,op){
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(h*0.5,h),
+      new THREE.MeshBasicMaterial({map:tex,transparent:true,opacity:0,depthWrite:false,depthTest:true}));
+    m.position.set(x,SNOW.groundY(x,z)+h*0.5-0.16,z);
+    m.rotation.y=rand(-0.16,0.16);
+    const sw=rand(0.86,1.16);m.scale.x=(Math.random()<0.5?-1:1)*sw;
+    fade.push({o:m.material,to:op});
+    grp.add(m);return m;
+  }
+  pine(-7.6,-14.2,3.9,farTex,0.92);
+  pine(-5.7,-17.4,2.9,farTex,0.96);
+  pine(-10.4,-21.0,2.4,farTex,0.80);
+  pine(7.0,-14.8,3.5,farTex,0.92);
+  pine(5.2,-17.8,2.5,farTex,0.96);
+  pine(10.2,-20.4,2.2,farTex,0.80);
+  pine(2.72,7.95,1.46,nearTex,0.95);        /* 右下近景小松苗 */
+
+  /* ---- 小提灯：铜框 + 暖玻璃 + 光晕 + 雪面光池 ---- */
+  function lanternTexture(){
+    const W=256,H=320;
+    const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+    const g=cv.getContext('2d');
+    const cx=W*0.5;
+    /* 玻璃里的暖光（画在玻璃后面，做出溢出的感觉） */
+    let gl=g.createRadialGradient(cx,178,4,cx,178,96);
+    gl.addColorStop(0,'rgba(255,238,206,0.95)');
+    gl.addColorStop(0.35,'rgba(255,203,128,0.55)');
+    gl.addColorStop(1,'rgba(255,170,80,0)');
+    g.fillStyle=gl;g.beginPath();g.arc(cx,178,96,0,Math.PI*2);g.fill();
+    /* 提环 */
+    g.strokeStyle='#241a12';g.lineWidth=9;g.beginPath();g.arc(cx,86,34,Math.PI*1.02,Math.PI*1.98);g.stroke();
+    g.strokeStyle='rgba(214,178,116,0.85)';g.lineWidth=3;g.beginPath();g.arc(cx,86,34,Math.PI*1.05,Math.PI*1.55);g.stroke();
+    /* 灯帽 */
+    g.fillStyle='#2b1d13';
+    g.beginPath();g.moveTo(cx,62);g.lineTo(cx+54,112);g.lineTo(cx-54,112);g.closePath();g.fill();
+    g.fillStyle='#332317';g.fillRect(cx-58,108,116,12);
+    g.strokeStyle='rgba(214,178,116,0.75)';g.lineWidth=2.4;
+    g.beginPath();g.moveTo(cx,64);g.lineTo(cx+52,110);g.lineTo(cx-52,110);g.closePath();g.stroke();
+    /* 玻璃 */
+    const gg=g.createLinearGradient(0,120,0,250);
+    gg.addColorStop(0,'rgba(255,214,150,1)');
+    gg.addColorStop(0.45,'rgba(255,186,104,1)');
+    gg.addColorStop(1,'rgba(255,158,74,1)');
+    g.fillStyle=gg;g.beginPath();
+    g.moveTo(cx-38,120);g.lineTo(cx+38,120);g.lineTo(cx+42,248);g.lineTo(cx-42,248);g.closePath();g.fill();
+    /* 玻璃高光 */
+    gl=g.createRadialGradient(cx-8,150,2,cx-8,150,46);
+    gl.addColorStop(0,'rgba(255,248,224,0.72)');gl.addColorStop(1,'rgba(255,240,204,0)');
+    g.fillStyle=gl;g.beginPath();g.arc(cx-8,152,34,0,Math.PI*2);g.fill();
+    /* 竖框 */
+    g.fillStyle='#2b1d13';
+    g.fillRect(cx-46,116,10,136);g.fillRect(cx+36,116,10,136);
+    g.fillRect(cx-4,116,8,136);
+    /* 底座 */
+    g.fillStyle='#241a12';g.fillRect(cx-50,246,100,16);
+    g.fillStyle='#1c130c';g.fillRect(cx-44,262,88,10);
+    g.strokeStyle='rgba(214,178,116,0.7)';g.lineWidth=2;
+    g.beginPath();g.moveTo(cx-50,248);g.lineTo(cx+50,248);g.stroke();
+    /* 左侧竖向高光：铜框受光的那一侧 */
+    g.strokeStyle='rgba(236,198,138,0.55)';g.lineWidth=1.8;
+    g.beginPath();g.moveTo(cx-43,120);g.lineTo(cx-43,246);g.stroke();
+    const t=new THREE.CanvasTexture(cv);
+    t.colorSpace=THREE.SRGBColorSpace;t.minFilter=THREE.LinearFilter;
+    return t;
+  }
+  const LX=-1.9,LZ=8.8,GY=SNOW.groundY(LX,LZ);
+  const lampMat=new THREE.SpriteMaterial({map:lanternTexture(),transparent:true,opacity:0,depthWrite:false,depthTest:true});
+  const lamp=new THREE.Sprite(lampMat);
+  lamp.scale.set(1.00,1.24,1);
+  lamp.position.set(LX,GY+0.55,LZ);
+  lamp.renderOrder=3;grp.add(lamp);
+
+  const halo=new THREE.Sprite(new THREE.SpriteMaterial({
+    map:radialTexture('rgba(255,222,168,0.95)','rgba(255,168,88,0.26)','rgba(255,150,70,0)'),
+    transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false,depthTest:false}));
+  halo.position.set(LX,GY+0.55,LZ);halo.scale.set(3.1,3.1,1);halo.renderOrder=4;grp.add(halo);
+
+  const pool=new THREE.Mesh(new THREE.PlaneGeometry(1,1),
+    new THREE.MeshBasicMaterial({map:radialTexture('rgba(255,206,150,0.85)','rgba(255,164,86,0.22)','rgba(255,150,70,0)'),
+      transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false,depthTest:true}));
+  pool.rotation.x=-Math.PI/2;pool.position.set(LX,GY+0.12,LZ);
+  pool.scale.set(4.8,3.7,1);pool.renderOrder=2;grp.add(pool);
+
+  /* 接触暗影：把灯压回雪面 */
+  const contactShadow=new THREE.Mesh(new THREE.PlaneGeometry(1,1),
+    new THREE.MeshBasicMaterial({map:radialTexture('rgba(10,10,14,0.55)','rgba(10,10,14,0.22)','rgba(10,10,14,0)'),
+      transparent:true,opacity:0,depthWrite:false,depthTest:true}));
+  contactShadow.rotation.x=-Math.PI/2;
+  contactShadow.position.set(LX,GY+0.045,LZ);contactShadow.scale.set(1.5,1.2,1);
+  contactShadow.renderOrder=1;grp.add(contactShadow);
+
+  function update(dt,t){
+    const a=SNOW.amount;
+    for(const f of fade)f.o.opacity=f.to*a;
+    const flick=0.84+0.16*Math.sin(t*5.3)+0.06*Math.sin(t*13.1)+0.04*Math.sin(t*23.7);
+    lampMat.opacity=a;
+    contactShadow.material.opacity=a*0.85;
+    halo.material.opacity=a*0.62*flick;
+    pool.material.opacity=a*0.70*flick;
+    const hs=2.6*(0.97+0.05*flick);halo.scale.set(hs,hs,1);
+  }
+  return {update};
 })();
 
 /* ========== 圣诞礼物：抛出 → 落在雪地 → 树下可点击 ========== */
@@ -3536,6 +3839,8 @@ function animate(){
     :smoothstep(0.02,0.78,litNow));
   SNOW.palette();
   SNOW.update(dt);
+  SKYNIGHT.update(dt,t);
+  PROPS.update(dt,t);
   GIFT3D.update(dt,t,STAGE.phase);
 
   // 自转：树 / 爱心 / 苹果 同一转速（SPIN_STEP）；只有进爱心那 0.65s 的对齐缓动期间由 updateFace 接管
@@ -3609,7 +3914,7 @@ function animate(){
   topAura.material.opacity=Math.min(1,(0.10+breathe*0.08)*topLit*f*boost*stF);
   topGroup.rotation.z=Math.sin(t*0.4)*0.03;
 
-  Fireworks.update(dt,f*0.8);
+  Fireworks.update(dt,f*0.45);
   tickAutoPalette();
   renderer.render(scene,camera);
 }
