@@ -543,8 +543,10 @@ const TREE_LIFT=0.55;
    否则雪堤会顺手把树裙一起吃掉，抬升白做。 */
 function snowBankAt(x,z){
   const r=Math.hypot(x,z);
-  const wob=0.82+0.18*Math.sin(Math.atan2(z,x)*2.4+0.9);   // 方向扰动：别做成一圈完美同心圆
-  return 0.42*Math.exp(-Math.pow((r-3.4)/2.55,2))*wob*(1.0-smoothstep(9.0,15.0,r));
+  const ang=Math.atan2(z,x);
+  const wob=0.94+0.22*Math.sin(ang*2.4+0.9)+0.10*Math.sin(ang*5.1-2.2)+0.06*Math.sin(ang*9.3+1.4);
+  const edge=4.55+0.30*Math.sin(ang*3.2+0.5)+0.16*Math.sin(ang*7.7-1.1);   // 交线半径跟着角度抖
+  return 0.30*Math.exp(-Math.pow((r-edge)/1.55,2))*wob*(1.0-smoothstep(9.0,15.0,r));
 }
 const coneRadius=t=>TREE_R*Math.pow(1-t,0.86);
 
@@ -557,7 +559,7 @@ const SNOW_BASE_Y=TREE_BOTTOM-0.02;
 function snowHeightAt(x,z){
   const r=Math.hypot(x,z);
   let h=0;
-  h+=(0.68+0.14*Math.sin(x*0.62+0.4)+0.07*Math.sin(x*1.45-1.1))*Math.exp(-(r*r)/42.0);
+  h+=(0.40+0.10*Math.sin(x*0.62+0.4)+0.06*Math.sin(x*1.45-1.1))*Math.exp(-(r*r)/20.0);
   h+=0.42*Math.exp(-(((x+6.5)*(x+6.5))+((z-1.5)*(z-1.5)))/26.0);
   h+=0.34*Math.exp(-(((x-7.0)*(x-7.0))+((z-2.6)*(z-2.6)))/22.0);
   h+=0.44*Math.sin(x*0.58+0.5)*Math.cos(z*0.51-0.3);
@@ -566,6 +568,13 @@ function snowHeightAt(x,z){
   h+=0.05*Math.sin(x*5.10-0.4)*Math.cos(z*4.70+1.3);
   h+=0.62*Math.exp(-((z-6.1)*(z-6.1))/13.0)*(0.60+0.40*Math.sin(x*0.36+1.0));
   h+=0.018*r;
+  /* C1 近景雪丘：画面下三分之一原来是一片平雪，加两座缓坡打破空白 */
+  h+=0.52*Math.exp(-(((x-4.6)*(x-4.6))+((z-9.6)*(z-9.6)))/26.0);
+  h+=0.42*Math.exp(-(((x+5.6)*(x+5.6))+((z-11.4)*(z-11.4)))/30.0);
+  /* C1b 树根积雪：贴着树干堆一圈，树干和雪面之间不再有缝 */
+  h+=0.30*Math.exp(-(r*r)/2.6);
+  h+=0.34*Math.exp(-(((x-7.5)*(x-7.5))+((z-14.5)*(z-14.5)))/95.0);
+  h+=0.28*Math.exp(-(((x+8.5)*(x+8.5))+((z-16.0)*(z-16.0)))/110.0);
   return h;
 }
 const SNOW_LINE_STEP=0.20,SNOW_LINE_N=84;             // 0 → 16.6，每 0.2 一格
@@ -620,7 +629,7 @@ function diskBranchPoint(){
      §28：树体整体抬 TREE_LIFT 后，最下层若还保持上扬，枝梢会离雪面 0.7 以上变成"悬空"，
      所以这一层从 −0.25（上扬）改为 +0.80（下垂）：枝梢直接垂进雪里被雪面咬住，
      底部的边界变成雪面本身，而不是一撮悬空的粒子；抬起来的只是中上层 —— 树"站"起来，裙摆还压在雪上。 */
-  const droop=tier===0?0.80*u*u:(tier===1?0.55*u*u:1.18*u*u);
+  const droop=tier===0?0.30*u*u:(tier===1?0.42*u*u:1.18*u*u);
   const yJitter=needle?rand(-0.04,0.14):rand(-0.09,0.09);
   let y=y0-droop+yJitter+rand(-0.03,0.03)*u;
   if(tier===0)y=y0-droop+(needle?rand(-0.04,0.14):rand(-0.14,0.06))+rand(-0.03,0.03)*u;
@@ -637,7 +646,7 @@ function ornamentPoint(){
     z:o.z+Math.sin(ph)*Math.sin(th)*rr,t:o.t,c,bright:true};
 }
 function ribbonPoint(){
-  const t=Math.pow(R(),0.95),a=t*5.2*Math.PI*2+0.4,RR=coneRadius(t)*1.09;
+  const t=0.06+0.94*Math.pow(R(),0.95),a=t*5.2*Math.PI*2+0.4,RR=coneRadius(t)*1.06;
   const y=TREE_BOTTOM+t*TREE_H-0.05,w=0.07,spark=R()<0.06&&t>0.55;
   const c=spark?new THREE.Color(0xffffff).lerp(new THREE.Color(PAL.ribbon),0.3):PAL.ribbon;
   return {x:Math.cos(a)*RR+rand(-w,w),y:y+rand(-w,w),z:Math.sin(a)*RR+rand(-w,w),t,c,bright:true};
@@ -698,6 +707,8 @@ function treeColor(t,u){
     c.lerp(new THREE.Color(T.snow),0.80+0.20*R());
     c.offsetHSL(rand(-0.012,0.012),rand(-0.02,0.02),rand(0.03,0.09));
   }
+  /* C1 树裙积雪：被雪面咬住的那圈加厚白雪 */
+  if(t<0.09&&R()<0.34)c.lerp(new THREE.Color(T.snow),0.52+0.20*R());
   return c;
 }
 function textSamples(text,fontSize=112){
@@ -2524,21 +2535,26 @@ void main(){
   /* §28 暗盘收小：原来铺满整个冠幅（2.6~5.6），树体抬高后这块暗正好落在树裙下方，
      变成"树裙悬在一团黑上"。树的接触阴影其实只该紧贴树干 —— 收到 4.0 收干净，
      树裙外缘就压在受光的雪面上，一眼能读出"落在地上" */
-  float canopy=1.0-smoothstep(1.8,4.0,r);
+  float canopy=1.0-smoothstep(1.1,2.7,r);
   // 2) 溢光：不做中心热斑（峰值会把树干整根吃掉、树像浮在光斑上），
   //    只做枝裙之外的环状暖光，朝镜头一侧更足
   float zr=P.z/max(r,0.001);                             // 朝镜头为正
   float dirW=mix(0.62,1.0,smoothstep(-0.55,0.45,zr));    // 树后那段在透视里会压成一条横带，压暗一点
-  float ring=smoothstep(4.6,6.4,r)*(1.0-smoothstep(8.2,12.0,r))*dirW;
+  float ring=smoothstep(4.3,5.9,r)*(1.0-smoothstep(8.2,12.0,r))*dirW;
+  /* C1 树根接触亮边 */
+  float contact=exp(-pow((r-4.15)/0.62,2.0))*uTree;
   // 3) 顺光拖影：一点点就够，太长会变成雪地上的一片污渍
   vec2 SD=vec2(-0.58,0.81),SL=vec2(0.81,0.58);
   float shA=(dot(P.xz,SD)-5.2)/6.0,shB=dot(P.xz,SL)/4.0;
   float drag=1.0-smoothstep(0.00,1.0,length(vec2(shA,shB)));   // 变量名不能叫 cast：GLSL 保留字
-  float dk=clamp(0.34*canopy+0.06*drag,0.0,0.40)*uTree;
+  float dk=clamp(0.26*canopy+0.05*drag,0.0,0.34)*uTree;
 
   float warm=(0.05+0.26*ring)*uTree;
   col+=WARM*warm*uTree*(0.62+0.48*ndl);
   col+=uTint*warm*uTree*0.16;
+  col+=WARM*(1.0-smoothstep(0.0,2.4,r))*0.055*uTree;   /* 枝间漏光 */
+  col+=WARM*contact*0.070;
+  col+=vec3(0.72,0.84,1.0)*contact*0.045;
 
   // 掠射亮边：雪脊和雪丘的边缘被光擦过，冷蓝也要有边
   // 指数别太高：3.2 会把雪脊的棱闪成一条硬亮的白丝带（树后那条"带子"就是它）
@@ -2553,7 +2569,18 @@ void main(){
   vec2 nq=P.xz;
   float n1=h21(floor(nq*3.0));
   float n2=h21(floor(nq*11.0)+7.3);
+  /* C1 近景颗粒：原来最近处一个噪声格约半屏大，只剩一团糊 → 补两层高频 */
+  float nearF=1.0-smoothstep(5.0,14.0,r);
+  float n3=h21(floor(nq*34.0)+19.7);
+  float n4=h21(floor(nq*74.0)+5.1);
   col*=0.965+0.055*n1+0.030*n2;
+  col*=1.0+(0.055*n3+0.040*n4-0.0475)*(0.30+0.70*nearF);
+  /* C1c 大尺度明暗：雪原有起伏感，不再是一块均匀的灰 */
+  float n0=h21(floor(nq*0.72)+3.3);
+  col*=0.945+0.115*n0;
+  /* C1 风纹：极浅的雪浪，近处才看得见 */
+  float rip=sin(dot(nq,vec2(0.72,0.69))*6.5+sin(dot(nq,vec2(-0.69,0.72))*2.7)*1.1);
+  col*=1.0+0.028*rip*(0.25+0.75*nearF);
 
   // 细雪闪烁：极稀，只在受光区
   vec2 g=P.xz*3.1;vec2 id=floor(g);vec2 f=fract(g)-0.5;
@@ -2562,7 +2589,8 @@ void main(){
   float sp=smoothstep(0.30,0.0,length(f))*step(0.80,hh)*tw;
   col+=vec3(0.92,0.96,1.0)*sp*(0.02+warm*0.45)*(1.0-dk*0.9);
 
-  float haze=smoothstep(11.0,32.0,r);
+  float dc=length(P.xz-cameraPosition.xz);
+  float haze=smoothstep(13.0,38.0,dc);
   col=mix(col,vec3(0.019,0.041,0.082),haze);
   float a=(1.0-smoothstep(26.0,41.0,r))*uAlpha;
   if(a<0.004)discard;
@@ -2626,6 +2654,58 @@ void main(){
   ptsMesh.renderOrder=3;ptsMesh.frustumCulled=false;ptsMesh.visible=false;
   scene.add(ptsMesh);
 
+  /* C1 近景散景光斑：大而虚的柔光点，补画面下三分之一的空 */
+  const BN=170;
+  const bpos=new Float32Array(BN*3),bph=new Float32Array(BN),bsz=new Float32Array(BN),bwarm=new Float32Array(BN);
+  for(let i=0;i<BN;i++){
+    const a=Math.random()*Math.PI*2,rr=7.2+Math.pow(Math.random(),0.7)*11.0;
+    const x=Math.cos(a)*rr,z=Math.sin(a)*rr*0.85+2.0;
+    bpos[i*3]=x;bpos[i*3+1]=snowHeightAt(x,z)+snowBankAt(x,z)+0.10+Math.random()*0.55;bpos[i*3+2]=z;
+    bph[i]=Math.random()*Math.PI*2;
+    bsz[i]=0.35+Math.pow(Math.random(),2.0)*1.35;
+    bwarm[i]=Math.random()*0.6;
+  }
+  const bgeo=new THREE.BufferGeometry();
+  bgeo.setAttribute('position',new THREE.BufferAttribute(bpos,3));
+  bgeo.setAttribute('aPhase',new THREE.BufferAttribute(bph,1));
+  bgeo.setAttribute('aSize',new THREE.BufferAttribute(bsz,1));
+  bgeo.setAttribute('aWarm',new THREE.BufferAttribute(bwarm,1));
+  const buni={uTime:{value:0},uAlpha:{value:0},uDpr:{value:Math.min(devicePixelRatio||1,2)},
+    uWarm:{value:new THREE.Color(0xffd4a0)}};
+  const bvs=`
+precision mediump float;
+attribute float aPhase,aSize,aWarm;
+uniform float uTime,uDpr,uAlpha;
+varying float vA,vWarm;
+void main(){
+  vec3 p=position;
+  p.x+=sin(uTime*0.22+aPhase)*0.35;
+  p.y+=sin(uTime*0.17+aPhase*1.7)*0.22;
+  p.z+=cos(uTime*0.19+aPhase*0.8)*0.35;
+  vec4 mv=modelViewMatrix*vec4(p,1.0);
+  vA=uAlpha*(0.55+0.45*sin(uTime*0.6+aPhase*2.3));
+  vWarm=aWarm;
+  gl_PointSize=max(2.0,aSize*uDpr*(980.0/max(-mv.z,1.0)));
+  gl_Position=projectionMatrix*mv;
+}`;
+  const bfs=`
+precision mediump float;
+uniform vec3 uWarm;
+varying float vA,vWarm;
+void main(){
+  vec2 uv=gl_PointCoord-0.5;
+  float d=length(uv);
+  if(d>0.5)discard;
+  float g=pow(smoothstep(0.5,0.0,d),2.6);
+  float ring=smoothstep(0.5,0.34,d)*smoothstep(0.12,0.30,d);
+  vec3 c=mix(vec3(0.72,0.84,1.0),uWarm,clamp(vWarm,0.0,1.0));
+  gl_FragColor=vec4(c,g*vA*0.22+ring*vA*0.07);
+}`;
+  const bokeh=new THREE.Points(bgeo,new THREE.ShaderMaterial({uniforms:buni,vertexShader:bvs,fragmentShader:bfs,
+    transparent:true,depthWrite:false,depthTest:true,blending:THREE.AdditiveBlending}));
+  bokeh.position.set(0,BASE_Y,0);bokeh.renderOrder=4;bokeh.frustumCulled=false;bokeh.visible=false;
+  scene.add(bokeh);
+
   let hidden=false,driveV=0,cur=0;
   function show(){hidden=false;}
   function hide(){hidden=true;driveV=0;}
@@ -2639,10 +2719,10 @@ void main(){
     const tgt=hidden?0:driveV;
     cur=lerp(cur,tgt,0.05);
     const on=cur>0.002;
-    mesh.visible=on;ptsMesh.visible=on;
+    mesh.visible=on;ptsMesh.visible=on;bokeh.visible=on;
     uni.uAlpha.value=cur;
-    suni.uAlpha.value=cur;
-    uni.uTime.value+=dt;suni.uTime.value=uni.uTime.value;
+    suni.uAlpha.value=cur;buni.uAlpha.value=cur;
+    uni.uTime.value+=dt;suni.uTime.value=uni.uTime.value;buni.uTime.value=uni.uTime.value;
   }
   return {show,hide,drive,palette,update,groundY:(x,z)=>BASE_Y+snowHeightAt(x,z)+snowBankAt(x,z),get amount(){return cur;}};
 })();
