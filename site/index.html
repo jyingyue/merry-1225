@@ -3664,16 +3664,16 @@ setTimeout(()=>{if(STAGE.intro==='envDrop'){STAGE.intro='envReady';setIntroHint(
    1) 不再"设置 src 立刻 play"，那会在微信/iOS 里触发 AbortError；
    2) 第一次触摸才切到 preload=auto 并等 canplay 后播放，失败就等下一次手势重试；
    3) 彻底删除原来的"正弦波兜底音"——它就是用户听到的嗡嗡声。 */
-const BGM_SOURCES=['./assets/audio/bgm.mp3'];
+const BGM_CDN='https://cdn.jsdelivr.net/gh/jyingyue/merry-1225@ba171e4963f55d2cc42ea39376a08fb6d4c48a5f/site/assets/audio/bgm.mp3';
+const BGM_SOURCES=[BGM_CDN,'./assets/audio/bgm.mp3'];
 const BGM_DUR=207.7,BGM_VOL=0.34,BGM_FADE_IN=1600,BGM_FADE_OUT=420,BGM_XFADE=1.8,BGM_END_FADE=1900;
 const BGM={
   els:[],active:0,started:false,playing:false,gestureArmed:false,muted:false,off:false,
-  fadeTimer:0,xfadeTimer:0,wrapping:false,ending:false,retryTimer:0,lastError:'',
+  fadeTimer:0,xfadeTimer:0,wrapping:false,ending:false,retryTimer:0,lastError:'',sourceIndex:0,
   init(){
     const el=$('bgm'),el2=$('bgm2');
     this.els=el2?[el,el2]:[el];
     const dual=this.els.length>1;
-    /* src 只在这里设置一次：之后任何地方都不再调用 load()，避免打断 play() */
     this.els.forEach(e=>{e.loop=!dual;e.volume=0;e.preload='none';});
     const p=new URLSearchParams(location.search);
     if(p.get('music')==='0'){this.off=true;try{localStorage.setItem('xmasBgmOff','1');}catch(err){}}
@@ -3691,15 +3691,15 @@ const BGM={
   /* 播放成功：淡入 + 开启无缝循环监视 */
   markPlaying(){
     if(this.playing)return;
-    this.playing=true;this.lastError='';
+    this.playing=true;this.started=true;this.lastError='';
     this.fadeTo(this.muted?0:BGM_VOL,BGM_FADE_IN);
     this.watch();
   },
   /* 只做 play()，不碰 load()；失败分两类：被策略拦 → 等手势；其它 → 等缓冲好了再试 */
   playOnce(el){
-    let p=null;
-    try{p=el.play();}catch(err){this.onPlayError(el,err);return;}
-    if(p&&p.then){p.then(()=>this.markPlaying()).catch(err=>this.onPlayError(el,err));}
+    let retry=null;
+    try{retry=el.play();}catch(err){this.onPlayError(el,err);return;}
+    if(retry&&retry.then){retry.then(()=>this.markPlaying()).catch(err=>this.onPlayError(el,err));}
     else{el.addEventListener('playing',()=>this.markPlaying(),{once:true});}
   },
   onPlayError(el,err){
@@ -3709,14 +3709,13 @@ const BGM={
     if(name==='NotAllowedError'||/not ?allowed|user gesture|interact/i.test(msg)){
       this.armGesture();return;
     }
-    /* 微信常见 AbortError / NotSupportedError：多半是还在缓冲，等 canplaythrough 再自动重试一次 */
+    if(name==='NotSupportedError'){this.trySource(this.sourceIndex+1);return;}
     let retried=false;
     const again=()=>{if(retried)return;retried=true;if(this.playing||this.off||this.ending)return;this.playOnce(el);};
     el.addEventListener('canplaythrough',again,{once:true});
     clearTimeout(this.retryTimer);
     this.retryTimer=setTimeout(()=>{
       if(this.playing||this.off||this.ending)return;
-      /* 还没好：等用户下一次触摸，在真实手势里再播一次（绝不放兜底音） */
       this.started=false;this.armGesture();
     },1800);
   },
@@ -3727,24 +3726,45 @@ const BGM={
     this.trySource(0);
   },
   trySource(i){
-    if(i>=BGM_SOURCES.length){console.warn('[bgm] 没有可播放的音源');return;}
+    if(i>=BGM_SOURCES.length){
+      this.lastError='NoPlayableSource';this.started=false;
+      console.warn('[bgm] 没有可播放的音源');this.armGesture();return;
+    }
     const el=this.current();
     if(!el)return;
+    this.sourceIndex=i;
     const url=new URL(BGM_SOURCES[i],location.href).href;
-    if(el.src!==url){try{el.preload='auto';el.src=BGM_SOURCES[i];el.load();}catch(err){}}
-    else if(el.preload!=='auto'){try{el.preload='auto';}catch(err){}}
-    const ready=()=>{
-      if(this.off||this.ending)return;
-      this.playOnce(el);
+    /* 两条音轨都指向同一地址；第二轨只用于结尾交叉淡化。CDN 失败时自动回退到 GitHub Pages 同源文件。 */
+    this.els.forEach(a=>{
+      if(a.src!==url){try{a.preload='auto';a.src=BGM_SOURCES[i];}catch(err){}}
+      else if(a.preload!=='auto'){try{a.preload='auto';}catch(err){}}
+    });
+    let settled=false;
+    const cleanup=()=>{
+      clearTimeout(timer);
+      el.removeEventListener('canplay',go);
+      el.removeEventListener('loadeddata',go);
+      el.removeEventListener('error',failed);
     };
-    if(el.readyState>=2){ready();return;}
-    /* 数据还没到：等 canplay 再播，最多等 6 秒也硬试一次 */
-    let fired=false;
-    const go=()=>{if(fired)return;fired=true;clearTimeout(tm);ready();};
-    el.addEventListener('canplay',go,{once:true});
-    el.addEventListener('loadeddata',go,{once:true});
-    const tm=setTimeout(go,6000);
+    const go=()=>{
+      if(settled)return;settled=true;cleanup();
+      if(!this.off&&!this.ending&&!this.playing)this.playOnce(el);
+    };
+    const failed=()=>{
+      if(settled)return;settled=true;cleanup();
+      if(!this.playing&&!this.off&&!this.ending)this.trySource(i+1);
+    };
+    el.addEventListener('canplay',go);
+    el.addEventListener('loadeddata',go);
+    el.addEventListener('error',failed);
+    const timer=setTimeout(()=>{
+      if(settled)return;
+      if(el.readyState>=2){go();return;}
+      if(!this.playing&&!this.off&&!this.ending)this.trySource(i+1);
+    },i===0?10000:12000);
     try{el.load();}catch(err){}
+    /* 关键：第一次触摸时立刻调用 play()，让 iOS/微信把播放意图记在本次手势里。 */
+    this.playOnce(el);
   },
   /* 被自动播放策略拦下时：第一次点击/按键/触摸再开播 */
   armGesture(){
