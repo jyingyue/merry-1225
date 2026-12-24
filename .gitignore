@@ -4,9 +4,11 @@ site/_local/
 node_modules/
 圣诞贺卡_金箔夜_改版执行包_*/
 圣诞贺卡项目交接包_*/
-
 photos-original/
 tools/bin/
 .gh-config/
 _probe/
-
+audio-source/
+_backup/
+_edge_c2_profile/
+tools/deps/

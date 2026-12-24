@@ -3659,17 +3659,22 @@ $('introSkip').addEventListener('click',skipIntro);
 // 信封落地后进入待拆状态
 setTimeout(()=>{if(STAGE.intro==='envDrop'){STAGE.intro='envReady';setIntroHint('轻轻一点，拆开这封信');}},1100);
 
-/* ========== 背景音乐：懒加载 → 淡入 → 双轨交叉淡化无缝循环 → 结尾渐弱 ========== */
+/* ========== 背景音乐：预取元数据 → 用户手势内播放 → 双轨交叉淡化无缝循环 → 结尾渐弱 ==========
+   修复要点（2026-12-24）：
+   1) 不再"设置 src 立刻 play"，那会在微信/iOS 里触发 AbortError；
+   2) 第一次触摸才切到 preload=auto 并等 canplay 后播放，失败就等下一次手势重试；
+   3) 彻底删除原来的"正弦波兜底音"——它就是用户听到的嗡嗡声。 */
 const BGM_SOURCES=['./assets/audio/bgm.mp3'];
-const BGM_VOL=0.34,BGM_FADE_IN=1600,BGM_FADE_OUT=420,BGM_XFADE=1.8,BGM_END_FADE=1900;
+const BGM_DUR=207.7,BGM_VOL=0.34,BGM_FADE_IN=1600,BGM_FADE_OUT=420,BGM_XFADE=1.8,BGM_END_FADE=1900;
 const BGM={
   els:[],active:0,started:false,playing:false,gestureArmed:false,muted:false,off:false,
-  fadeTimer:0,xfadeTimer:0,wrapping:false,ending:false,synth:null,
+  fadeTimer:0,xfadeTimer:0,wrapping:false,ending:false,retryTimer:0,lastError:'',
   init(){
     const el=$('bgm'),el2=$('bgm2');
     this.els=el2?[el,el2]:[el];
     const dual=this.els.length>1;
-    this.els.forEach(e=>{e.volume=0;e.loop=!dual;e.preload='none';});
+    /* src 只在这里设置一次：之后任何地方都不再调用 load()，避免打断 play() */
+    this.els.forEach(e=>{e.loop=!dual;e.volume=0;e.preload='none';});
     const p=new URLSearchParams(location.search);
     if(p.get('music')==='0'){this.off=true;try{localStorage.setItem('xmasBgmOff','1');}catch(err){}}
     else if(p.get('music')==='1'){try{localStorage.removeItem('xmasBgmOff');}catch(err){}}
@@ -3678,12 +3683,43 @@ const BGM={
     this.syncBtn();
     $('bgmBtn').addEventListener('click',()=>this.toggle());
     document.addEventListener('visibilitychange',()=>this.onVisibility());
-    /* 首屏不下载音频（7.9MB）：等第一次点击/按键/触摸才加载并开播 */
     if(!this.off)this.armGesture();
   },
   current(){return this.els[this.active]||this.els[0];},
   other(){return this.els.length>1?this.els[1-this.active]:this.current();},
   syncBtn(){$('bgmBtn').classList.toggle('muted',this.muted);},
+  /* 播放成功：淡入 + 开启无缝循环监视 */
+  markPlaying(){
+    if(this.playing)return;
+    this.playing=true;this.lastError='';
+    this.fadeTo(this.muted?0:BGM_VOL,BGM_FADE_IN);
+    this.watch();
+  },
+  /* 只做 play()，不碰 load()；失败分两类：被策略拦 → 等手势；其它 → 等缓冲好了再试 */
+  playOnce(el){
+    let p=null;
+    try{p=el.play();}catch(err){this.onPlayError(el,err);return;}
+    if(p&&p.then){p.then(()=>this.markPlaying()).catch(err=>this.onPlayError(el,err));}
+    else{el.addEventListener('playing',()=>this.markPlaying(),{once:true});}
+  },
+  onPlayError(el,err){
+    const name=(err&&err.name)||'',msg=(err&&err.message)||'';
+    this.lastError=name+':'+msg;
+    console.warn('[bgm] play failed ->',this.lastError);
+    if(name==='NotAllowedError'||/not ?allowed|user gesture|interact/i.test(msg)){
+      this.armGesture();return;
+    }
+    /* 微信常见 AbortError / NotSupportedError：多半是还在缓冲，等 canplaythrough 再自动重试一次 */
+    let retried=false;
+    const again=()=>{if(retried)return;retried=true;if(this.playing||this.off||this.ending)return;this.playOnce(el);};
+    el.addEventListener('canplaythrough',again,{once:true});
+    clearTimeout(this.retryTimer);
+    this.retryTimer=setTimeout(()=>{
+      if(this.playing||this.off||this.ending)return;
+      /* 还没好：等用户下一次触摸，在真实手势里再播一次（绝不放兜底音） */
+      this.started=false;this.armGesture();
+    },1800);
+  },
   start(){
     if(this.started||this.off||this.ending)return;
     this.started=true;
@@ -3691,43 +3727,49 @@ const BGM={
     this.trySource(0);
   },
   trySource(i){
-    if(i>=BGM_SOURCES.length){this.startSynthFallback();return;}
+    if(i>=BGM_SOURCES.length){console.warn('[bgm] 没有可播放的音源');return;}
     const el=this.current();
-    el.src=BGM_SOURCES[i];el.load();
-    const ok=()=>{this.playing=true;this.fadeTo(this.muted?0:BGM_VOL,BGM_FADE_IN);this.watch();};
-    let p;try{p=el.play();}catch(err){this.trySource(i+1);return;}
-    if(p&&p.then)p.then(ok).catch(err=>{
-      if(err&&(err.name==='NotAllowedError'||/not ?allowed|user gesture|interact/i.test(err.message||'')))
-        this.armGesture();
-      else this.trySource(i+1);
-    });
-    else el.addEventListener('canplay',ok,{once:true});
+    if(!el)return;
+    const url=new URL(BGM_SOURCES[i],location.href).href;
+    if(el.src!==url){try{el.preload='auto';el.src=BGM_SOURCES[i];el.load();}catch(err){}}
+    else if(el.preload!=='auto'){try{el.preload='auto';}catch(err){}}
+    const ready=()=>{
+      if(this.off||this.ending)return;
+      this.playOnce(el);
+    };
+    if(el.readyState>=2){ready();return;}
+    /* 数据还没到：等 canplay 再播，最多等 6 秒也硬试一次 */
+    let fired=false;
+    const go=()=>{if(fired)return;fired=true;clearTimeout(tm);ready();};
+    el.addEventListener('canplay',go,{once:true});
+    el.addEventListener('loadeddata',go,{once:true});
+    const tm=setTimeout(go,6000);
+    try{el.load();}catch(err){}
   },
-  /* 被自动播放策略拦下时：第一次点击/按键/触摸再开播（也是唯一触发下载的入口） */
+  /* 被自动播放策略拦下时：第一次点击/按键/触摸再开播 */
   armGesture(){
     if(this.gestureArmed)return;
     this.gestureArmed=true;
     const go=()=>{
       ['pointerdown','keydown','touchstart','click'].forEach(t=>window.removeEventListener(t,go,true));
       this.gestureArmed=false;
-      if(this.synth&&this.synth.ctx.state==='suspended'){try{this.synth.ctx.resume();}catch(err){}}
       if(!this.playing&&!this.muted&&!this.off&&!this.ending){
-        this.started=false;this.start();   // 此刻在用户手势里，play() 不会被拦
+        this.started=false;this.start();
       }
     };
     ['pointerdown','keydown','touchstart','click'].forEach(t=>window.addEventListener(t,go,true));
   },
-  /* 交叉淡化：结尾前 BGM_XFADE 秒起第二路，两轨此消彼长，听不出接缝 */
   watch(){
     clearInterval(this.xfadeTimer);
     if(this.els.length<2)return;
     this.xfadeTimer=setInterval(()=>this.tickXfade(),140);
   },
   tickXfade(){
-    if(!this.playing||this.ending||this.synth||this.wrapping||this.els.length<2)return;
+    if(!this.playing||this.ending||this.wrapping||this.els.length<2)return;
     const el=this.current();
-    const dur=el.duration;
-    if(!dur||!isFinite(dur)||dur<4)return;
+    const raw=el.duration;
+    const dur=(raw&&isFinite(raw))?raw:BGM_DUR;
+    if(dur<4)return;
     if(dur-el.currentTime<=BGM_XFADE)this.crossfade();
   },
   crossfade(){
@@ -3735,10 +3777,7 @@ const BGM={
     if(!to||to===from)return;
     this.wrapping=true;
     const target=this.muted?0:BGM_VOL;
-    try{
-      if(!to.src)to.src=BGM_SOURCES[0];
-      to.currentTime=0;
-    }catch(err){}
+    try{to.currentTime=0;}catch(err){}
     to.volume=0;
     const pr=to.play();if(pr&&pr.catch)pr.catch(()=>{});
     const st=performance.now(),fromV=from.volume;
@@ -3755,31 +3794,8 @@ const BGM={
       }
     },32);
   },
-  startSynthFallback(){
-    try{
-      const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;
-      const ctx=new AC(),master=ctx.createGain();master.gain.value=0;master.connect(ctx.destination);
-      [196,293.66,392].forEach((f,k)=>{
-        const o=ctx.createOscillator(),g=ctx.createGain();
-        o.type='sine';o.frequency.value=f*(k===1?1.003:1);g.gain.value=0.32/(k+1);
-        o.connect(g);g.connect(master);o.start();
-      });
-      const lfo=ctx.createOscillator(),lg=ctx.createGain();
-      lfo.frequency.value=0.07;lg.gain.value=0;lfo.connect(lg);lg.connect(master.gain);lfo.start();
-      this.synth={ctx,master,lfoGain:lg};
-      this.fadeTo(this.muted?0:0.16,BGM_FADE_IN);
-      if(ctx.state!=='running'){
-        const resume=()=>{try{ctx.resume();}catch(err){}};
-        ['pointerdown','keydown','touchstart'].forEach(t=>window.addEventListener(t,resume,{once:true,capture:true}));
-      }
-    }catch(err){}
-  },
-  getVolume(){return this.synth?this.synth.master.gain.value:this.current().volume;},
-  setVolume(v){
-    if(this.synth){try{this.synth.master.gain.value=v;
-      this.synth.lfoGain.gain.value=0.03*Math.min(1,Math.max(0,v/0.16));}catch(err){}}
-    else{const el=this.current();if(el)el.volume=clamp(v,0,1);}
-  },
+  getVolume(){const el=this.current();return el?el.volume:0;},
+  setVolume(v){const el=this.current();if(el)el.volume=clamp(v,0,1);},
   fadeTo(target,ms){
     clearInterval(this.fadeTimer);
     const from=this.getVolume(),st=performance.now();
@@ -3789,36 +3805,33 @@ const BGM={
       if(k>=1)clearInterval(this.fadeTimer);
     },32);
   },
-  /* 结尾卡：1.9s 渐弱后停掉，不硬切 */
   endFade(){
     if(this.ending)return;
     this.ending=true;
-    clearInterval(this.xfadeTimer);
+    clearInterval(this.xfadeTimer);clearTimeout(this.retryTimer);
     if(!this.started||this.off){this.stopAll();return;}
     this.fadeTo(0,BGM_END_FADE);
     setTimeout(()=>this.stopAll(),BGM_END_FADE+120);
   },
   stopAll(){this.els.forEach(e=>{try{e.pause();}catch(err){}});},
   toggle(){
-    if(!this.started)this.start();
+    if(!this.started){this.started=false;this.start();}
     this.muted=!this.muted;
     try{localStorage.setItem('xmasBgmMuted',this.muted?'1':'0');}catch(err){}
     this.syncBtn();
     if(!this.muted&&!this.playing&&!this.off&&!this.ending){this.started=false;this.start();}
-    this.fadeTo(this.muted?0:(this.synth?0.16:BGM_VOL),this.muted?BGM_FADE_OUT:700);
+    this.fadeTo(this.muted?0:BGM_VOL,this.muted?BGM_FADE_OUT:700);
   },
   onVisibility(){
     if(!this.started||this.off)return;
     if(document.hidden){
-      this.wasPlaying=this.synth?this.synth.ctx.state==='running':!this.current().paused;
-      if(this.synth){try{this.synth.ctx.suspend();}catch(err){}}else this.stopAll();
+      const el=this.current();this.wasPlaying=!!el&&!el.paused;this.stopAll();
     }else if(this.wasPlaying&&!this.muted&&!this.ending){
-      if(this.synth){try{this.synth.ctx.resume();}catch(err){}}
-      else{const el=this.current();const p=el.play();if(p&&p.then)p.then(()=>this.fadeTo(BGM_VOL,700)).catch(()=>{});}
+      const el=this.current();if(!el)return;
+      const p=el.play();if(p&&p.then)p.then(()=>this.fadeTo(BGM_VOL,700)).catch(()=>{});
     }
   }
 };
-
 /* ========== 主循环 ========== */
 function animate(){
   requestAnimationFrame(animate);
